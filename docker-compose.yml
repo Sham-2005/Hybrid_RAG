@@ -1,0 +1,75 @@
+services:
+  ollama:
+    image: ollama/ollama:latest
+    container_name: retrievo-ollama
+    ports:
+      - "127.0.0.1:11435:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+
+  ollama-init:
+    image: ollama/ollama:latest
+    container_name: retrievo-ollama-init
+    depends_on:
+      ollama:
+        condition: service_healthy
+    environment:
+      - OLLAMA_HOST=http://ollama:11434
+    entrypoint: ["/bin/sh", "-c", "sleep 3 && ollama pull ${OLLAMA_MODEL:-llama3.1}"]
+    restart: "no"
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: retrievo-backend
+    depends_on:
+      ollama:
+        condition: service_healthy
+      ollama-init:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:18000:8000"
+    environment:
+      APP_NAME: "Retrievo AI"
+      APP_ENV: "production"
+      API_KEY: "${RETRIEVO_API_KEY:?Set RETRIEVO_API_KEY in .env before deployment}"
+      API_RATE_LIMIT_PER_MINUTE: "${API_RATE_LIMIT_PER_MINUTE:-120}"
+      LOG_LEVEL: "INFO"
+      DATA_DIR: "/app/data"
+      CORS_ORIGINS: "http://localhost:3000,http://localhost:5173"
+      EMBEDDING_MODEL_NAME: "sentence-transformers/all-MiniLM-L6-v2"
+      RERANKER_MODEL_NAME: "BAAI/bge-reranker-base"
+      OLLAMA_BASE_URL: "http://ollama:11434"
+      OLLAMA_MODEL: "${OLLAMA_MODEL:-llama3.1}"
+      MAX_UPLOAD_SIZE_MB: "${MAX_UPLOAD_SIZE_MB:-50}"
+      CHUNK_SIZE: "${CHUNK_SIZE:-500}"
+      CHUNK_OVERLAP: "${CHUNK_OVERLAP:-100}"
+      EMBEDDING_BATCH_SIZE: "${EMBEDDING_BATCH_SIZE:-32}"
+      RERANKER_BATCH_SIZE: "${RERANKER_BATCH_SIZE:-16}"
+    volumes:
+      - ./data:/app/data
+      - hf_cache:/home/appuser/.cache/huggingface
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: retrievo-frontend
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:3000:80"
+    restart: unless-stopped
+
+volumes:
+  ollama_data:
+  hf_cache:
